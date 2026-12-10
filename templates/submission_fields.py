@@ -12,6 +12,7 @@ SUBMISSION_SECTIONS = [
         "title": "1. PROFESSIONAL SUMMARY",
         "fields": [
             {"key": "display_name",         "label": "Candidate Name"},
+            {"key": "title",                "label": "Professional Title"},
             {"key": "years_of_experience",  "label": "Total Years of Experience"},
             {"key": "core_expertise",       "label": "Core Expertise"},
             {"key": "key_industries",       "label": "Key Industries"},

@@ -223,6 +223,7 @@
     <div class="candidate-banner" id="candidate-banner">
       <div class="name" id="candidate-name"></div>
       <div class="title" id="candidate-title"></div>
+      <div id="match-score-container"></div>
       <div id="sp-badge-container"></div>
     </div>
 
@@ -350,6 +351,20 @@ function showResults(data) {
 
   document.getElementById('candidate-name').textContent  = data.candidate_name;
   document.getElementById('candidate-title').textContent = data.candidate_title || '';
+
+  // Match score badge
+  const msEl = document.getElementById('match-score-container');
+  msEl.innerHTML = '';
+  if (data.match_score != null) {
+    const score = data.match_score;
+    const color = score >= 80 ? '#1A7A3E' : score >= 60 ? '#B87800' : score >= 40 ? '#C05000' : '#B00020';
+    const label = score >= 80 ? 'STRONG MATCH' : score >= 60 ? 'GOOD MATCH' : score >= 40 ? 'PARTIAL MATCH' : 'WEAK MATCH';
+    msEl.innerHTML = `
+      <div style="margin-top:10px;padding:10px 14px;border-radius:8px;background:${color};color:#fff;text-align:left">
+        <div style="font-weight:700;font-size:15px">JD Match: ${score}/100 — ${label}</div>
+        ${data.match_summary ? `<div style="font-size:12px;margin-top:4px;opacity:0.9">${data.match_summary}</div>` : ''}
+      </div>`;
+  }
 
   // SharePoint badge
   const sp = data.sharepoint || {};

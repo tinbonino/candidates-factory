@@ -251,6 +251,8 @@ async def process_cv(
     return JSONResponse({
         "candidate_name": candidate.display_name,
         "candidate_title": candidate.title or "",
+        "match_score": candidate.match_score,
+        "match_summary": candidate.match_summary,
         "sharepoint": sp_status,
         "zip_b64": base64.b64encode(buf.getvalue()).decode(),
         "files": {

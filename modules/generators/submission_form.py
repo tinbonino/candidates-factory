@@ -151,6 +151,49 @@ def generate(candidate, output_path: str):
     story = []
     _logo_header(story, logo_path)
 
+    # ── Match Score Banner ───────────────────────────────────────────────────
+    score = getattr(candidate, "match_score", None)
+    if score is not None:
+        if score >= 80:
+            score_color = colors.HexColor("#1A7A3E")   # green
+            score_label = "STRONG MATCH"
+        elif score >= 60:
+            score_color = colors.HexColor("#B87800")   # amber
+            score_label = "GOOD MATCH"
+        elif score >= 40:
+            score_color = colors.HexColor("#C05000")   # orange
+            score_label = "PARTIAL MATCH"
+        else:
+            score_color = colors.HexColor("#B00020")   # red
+            score_label = "WEAK MATCH"
+
+        summary_text = getattr(candidate, "match_summary", "") or ""
+        banner_data = [[
+            Paragraph(
+                f"<b>JD MATCH SCORE: {score}/100 — {score_label}</b>",
+                ParagraphStyle("ms_title", fontName="Helvetica-Bold", fontSize=10,
+                               textColor=colors.white, leading=14)
+            ),
+        ], [
+            Paragraph(
+                summary_text,
+                ParagraphStyle("ms_body", fontName="Helvetica", fontSize=8.5,
+                               textColor=colors.white, leading=12)
+            ),
+        ]]
+        banner = Table(banner_data, colWidths=[USABLE])
+        banner.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), score_color),
+            ("LEFTPADDING", (0, 0), (-1, -1), 4 * mm),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 4 * mm),
+            ("TOPPADDING", (0, 0), (0, 0), 3 * mm),
+            ("BOTTOMPADDING", (0, 0), (0, 0), 1 * mm),
+            ("TOPPADDING", (0, 1), (0, 1), 1 * mm),
+            ("BOTTOMPADDING", (0, 1), (0, 1), 3 * mm),
+        ]))
+        story.append(banner)
+        story.append(Spacer(1, 4 * mm))
+
     for section in SUBMISSION_SECTIONS:
         rows = [_section_band(section["title"])]
 

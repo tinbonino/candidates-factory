@@ -71,6 +71,8 @@ REQUIRED JSON SCHEMA:
   "visa_status": "string or null",
   "interview_availability": "string or null",
   "recruiter_comments": null,
+  "match_score": "integer 0–100 or null — set ONLY when a TARGET JOB DESCRIPTION is provided; null otherwise. 0 = no match, 50 = partial, 80–100 = strong match.",
+  "match_summary": "string or null — 2 to 3 sentences: lead with the strongest alignment point, then the most significant gap. null when no JD is provided.",
 
   "professional_badges": [
     {
@@ -91,7 +93,14 @@ REQUIRED JSON SCHEMA:
 QUALITATIVE ANALYSIS RULES:
 - professional_badges: generate 2 to 3 items. Each badge must reflect a concrete technical specialization clearly evidenced in the CV (e.g. years in a specific technology, a notable project, a certification). Use specific data points.
 - qualitative_profile: generate 3 to 4 items covering dimensions such as: leadership style, industry versatility, communication / language skills, innovation capacity, teamwork or mentoring ability, problem-solving approach. Each item must be grounded in specific evidence from the CV, not generic praise.
-- Both arrays must be substantive and differentiated — avoid repeating the same idea across items."""
+- Both arrays must be substantive and differentiated — avoid repeating the same idea across items.
+
+DATA QUALITY RULES (apply to ALL candidates regardless of whether a JD is present):
+- NAME CASING: Convert first_name and last_name to Title Case. Example: 'BRAYAN GARCIA' → first_name='Brayan', last_name='Garcia'. Preserve all-caps abbreviations within a name.
+- CHARACTER ARTIFACTS: Some PDFs produce garbled text with box or bullet characters (■, □, ●, ▪, ▸) embedded inside technical terms. These are encoding artifacts — replace them. If the character separates parts of a compound product name, use a hyphen: 'Transact■SQL' → 'Transact-SQL'. If it separates two distinct technologies, use a slash: 'SSIS■SSRS' → 'SSIS/SSRS'. Apply to all text fields including skills, descriptions, achievements, and certifications.
+- DATE NORMALIZATION: All period fields must use the format 'Month YYYY – Month YYYY' or 'Month YYYY – Present'. Fix dot-separated dates: 'July.2026' → 'July 2026', 'Dec.2022' → 'December 2022'. Use full month names, not abbreviations.
+- ROLE ALWAYS REQUIRED: Every experience entry must have a non-empty role. If the CV does not name a job title for a position, infer the most accurate specific title from the responsibilities described. Never leave role as empty string or null.
+- NO DUPLICATION BETWEEN CERTIFICATIONS AND KEY_TRAINING: Certifications = official vendor certificates and professional accreditations (e.g. AWS Certified, PMP, Scrum Master, Microsoft Certified). key_training = courses, bootcamps, non-official training programs, workshops. Each item goes in exactly one array — never in both."""
 
 
 # Appended to the user message ONLY when a target Job Description is supplied.
@@ -106,7 +115,8 @@ Every word in the output must be directly traceable to explicit text in the CV. 
 - SKILLS: Reorder the skills list so the most JD-relevant appear first. You may additionally surface specific tool and platform names that are explicitly named in the CV text (including inside role descriptions), up to 20 items total. Use the exact names as they appear in the CV. Do NOT add any skill that is not explicitly written in the CV — no inferences, no implied tools.
 - EXPERIENCE: Keep the `experience` array STRUCTURALLY IDENTICAL to the CV — same number of roles, same companies, same role titles, same date periods. Do NOT split, merge, add, or remove any role. Only reorder the `achievements` array within each role so the most JD-relevant ones appear first. Every achievement must be kept verbatim.
 - PROFILE: In `core_expertise`, `technical_highlights`, `key_strengths`, `integration_skills`, `professional_badges`, and `qualitative_profile`, reorder and foreground the content most relevant to the job description. Every sentence must be grounded in explicit CV evidence — no new claims, no implied strengths.
-- Do NOT mention the job description, the tailoring, the target role, or the hiring process in any output field. The result must still read as a neutral, truthful CV."""
+- Do NOT mention the job description, the tailoring, the target role, or the hiring process in any output field. The result must still read as a neutral, truthful CV.
+- MATCH SCORE: Populate match_score (0–100 integer) and match_summary when a JD is provided. Evaluate: required skills coverage 40%, years of experience alignment 25%, relevant industry/domain experience 20%, seniority level match 15%. match_summary must be 2–3 sentences: lead with the strongest alignment, then the most significant gap. Score reference: 80–100 = strong match, 60–79 = good match with minor gaps, 40–59 = partial match with notable gaps, below 40 = weak match."""
 
 
 @dataclass
@@ -140,6 +150,8 @@ class CandidateData:
     salary_expectation: Optional[str] = None
     professional_badges: list[dict] = field(default_factory=list)
     qualitative_profile: list[dict] = field(default_factory=list)
+    match_score: Optional[int] = None
+    match_summary: Optional[str] = None
 
     @property
     def display_name(self) -> str:
@@ -199,6 +211,8 @@ class CandidateData:
             salary_expectation=data.get("salary_expectation"),
             professional_badges=data.get("professional_badges", []),
             qualitative_profile=data.get("qualitative_profile", []),
+            match_score=int(data["match_score"]) if data.get("match_score") is not None else None,
+            match_summary=data.get("match_summary"),
         )
 
 
