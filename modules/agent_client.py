@@ -1,6 +1,6 @@
 """
 AgentClient — extracts structured candidate data from CV text.
-Provider chain: Gemini (primary) → SAI → Groq (fallback).
+Provider chain: Claude (primary) → Gemini → SAI → Groq (fallback).
 """
 import json
 import os
@@ -10,6 +10,8 @@ import requests
 from dotenv import load_dotenv
 
 load_dotenv()
+
+CLAUDE_MODEL = os.getenv("CLAUDE_MODEL", "claude-opus-5-5")
 
 GROQ_URL   = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
@@ -291,8 +293,9 @@ def _compute_years_of_experience(experience: list[dict]) -> int | None:
 
 class AgentClient:
     def __init__(self):
-        self._groq_key   = os.getenv("GROQ_API_KEY", "")
-        self._gemini_key = os.getenv("GEMINI_API_KEY", "")
+        self._anthropic_key = os.getenv("ANTHROPIC_API_KEY", "")
+        self._groq_key      = os.getenv("GROQ_API_KEY", "")
+        self._gemini_key    = os.getenv("GEMINI_API_KEY", "")
 
     def extract_candidate_data(self, cv_text: str, jd_text: Optional[str] = None) -> CandidateData:
         """Provider chain: Gemini → SAI → Groq. Falls through on any failure.
@@ -313,6 +316,13 @@ class AgentClient:
 
     def _extract(self, cv_text: str, jd_text: Optional[str] = None) -> CandidateData:
         errors = []
+
+        if self._anthropic_key:
+            try:
+                return self._extract_via_claude(cv_text, jd_text)
+            except Exception as e:
+                errors.append(f"Claude: {e}")
+                print(f"[AgentClient] Claude failed ({e}), trying Gemini.")
 
         if self._gemini_key:
             try:
@@ -350,6 +360,29 @@ class AgentClient:
                 f"=== CANDIDATE DOCUMENTS ===\n{cv_text}"
             )
         return f"Extract the candidate data from the following documents:\n\n{cv_text}"
+
+    # ── Claude ──────────────────────────────────────────────────────────────
+    def _extract_via_claude(self, cv_text: str, jd_text: Optional[str] = None) -> CandidateData:
+        import anthropic as _anthropic
+        client = _anthropic.Anthropic(api_key=self._anthropic_key, timeout=50.0)
+        with client.messages.stream(
+            model=CLAUDE_MODEL,
+            max_tokens=8000,
+            system=SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": self._build_task_message(cv_text, jd_text)}],
+            output_config={"effort": "medium"},
+        ) as stream:
+            response = stream.get_final_message()
+
+        if response.stop_reason == "max_tokens":
+            raise ValueError("Claude response truncated (max_tokens reached)")
+
+        raw = next((b.text for b in response.content if b.type == "text"), "")
+        if not raw:
+            raise ValueError(f"Claude returned no text content (stop_reason={response.stop_reason})")
+        raw = self._clean_json(raw)
+        data = json.loads(raw)
+        return CandidateData.from_dict(data)
 
     # ── Gemini ──────────────────────────────────────────────────────────────
     def _extract_via_gemini(self, cv_text: str, jd_text: Optional[str] = None) -> CandidateData:
