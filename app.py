@@ -75,8 +75,7 @@ if col2.button("Cerrar sesión", use_container_width=True):
 
 # ── Config ────────────────────────────────────────────────────────────────────
 API_URL          = os.getenv("API_URL", "").rstrip("/")
-GROQ_API_KEY     = os.getenv("GROQ_API_KEY", "")
-agent_configured = bool(GROQ_API_KEY and API_URL)
+agent_configured = bool(API_URL)
 
 SHAREPOINT_SITE_URL  = os.getenv("SHAREPOINT_SITE_URL", "")
 AZURE_CLIENT_ID      = os.getenv("AZURE_CLIENT_ID", "")

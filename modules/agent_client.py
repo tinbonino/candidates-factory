@@ -1,20 +1,16 @@
 """
 AgentClient — extracts structured candidate data from CV text.
-Provider chain: Claude (primary) → Gemini → SAI → Groq (fallback).
+Provider: Claude (claude-opus-5-5).
 """
 import json
 import os
 from dataclasses import dataclass, field
 from typing import Optional
-import requests
 from dotenv import load_dotenv
 
 load_dotenv()
 
 CLAUDE_MODEL = os.getenv("CLAUDE_MODEL", "claude-opus-5-5")
-
-GROQ_URL   = "https://api.groq.com/openai/v1/chat/completions"
-GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
 SYSTEM_PROMPT = """You are an expert HR analyst working for LDH Latam Digital Hub by Stefanini. Your task is to analyze one or more documents about a candidate and return a single, valid JSON object with structured data AND a qualitative profile analysis. You never explain, comment, or add any text outside the JSON.
 
@@ -216,18 +212,6 @@ class CandidateData:
         )
 
 
-SAI_ENDPOINT = os.getenv(
-    "SAI_ENDPOINT",
-    "https://sai-library.saiapplications.com/api/templates/69f263ac4b33fbdc46ebeb55/execute",
-)
-SAI_API_KEY = os.getenv("SAI_API_KEY", "")
-
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.6-flash")
-GEMINI_URL = (
-    "https://generativelanguage.googleapis.com/v1beta/models/"
-    f"{GEMINI_MODEL}:generateContent"
-)
-
 
 MONTHS = {
     "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
@@ -308,15 +292,12 @@ def _compute_years_of_experience(experience: list[dict]) -> int | None:
 class AgentClient:
     def __init__(self):
         self._anthropic_key = os.getenv("ANTHROPIC_API_KEY", "")
-        self._groq_key      = os.getenv("GROQ_API_KEY", "")
-        self._gemini_key    = os.getenv("GEMINI_API_KEY", "")
 
     def extract_candidate_data(self, cv_text: str, jd_text: Optional[str] = None) -> CandidateData:
-        """Provider chain: Gemini → SAI → Groq. Falls through on any failure.
+        """Extract structured candidate data using Claude.
 
-        When jd_text is provided, the structured output is reorganized to
-        emphasize the candidate's real experience most relevant to that job
-        description (never fabricating anything)."""
+        When jd_text is provided, the output is reorganized to highlight
+        the candidate's real experience most relevant to that role."""
         candidate = self._extract(cv_text, jd_text)
 
         # Show ONLY the experience deterministically computed from the dated
@@ -329,39 +310,9 @@ class AgentClient:
         return candidate
 
     def _extract(self, cv_text: str, jd_text: Optional[str] = None) -> CandidateData:
-        errors = []
-
-        if self._anthropic_key:
-            try:
-                return self._extract_via_claude(cv_text, jd_text)
-            except Exception as e:
-                errors.append(f"Claude: {e}")
-                print(f"[AgentClient] Claude failed ({e}), trying Gemini.")
-
-        if self._gemini_key:
-            try:
-                return self._extract_via_gemini(cv_text, jd_text)
-            except Exception as e:
-                errors.append(f"Gemini: {e}")
-                print(f"[AgentClient] Gemini failed ({e}), trying next provider.")
-
-        if SAI_API_KEY:
-            try:
-                return self._extract_via_sai(cv_text, jd_text)
-            except Exception as e:
-                errors.append(f"SAI: {e}")
-                print(f"[AgentClient] SAI failed ({e}), falling back to Groq.")
-
-        if not self._groq_key:
-            raise ValueError(
-                "No AI provider available. " + (" | ".join(errors) if errors else "No API keys configured.")
-            )
-
-        try:
-            return self._extract_via_groq(cv_text, jd_text)
-        except Exception as e:
-            errors.append(f"Groq: {e}")
-            raise RuntimeError("All providers failed → " + " | ".join(errors)) from e
+        if not self._anthropic_key:
+            raise ValueError("ANTHROPIC_API_KEY not configured.")
+        return self._extract_via_claude(cv_text, jd_text)
 
     @staticmethod
     def _build_task_message(cv_text: str, jd_text: Optional[str]) -> str:
@@ -397,172 +348,6 @@ class AgentClient:
         raw = self._clean_json(raw)
         data = json.loads(raw)
         return CandidateData.from_dict(data)
-
-    # ── Gemini ──────────────────────────────────────────────────────────────
-    def _extract_via_gemini(self, cv_text: str, jd_text: Optional[str] = None) -> CandidateData:
-        # Gemini has a 1M-token context window — no compression needed.
-        payload = {
-            "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
-            "contents": [
-                {"parts": [{"text": self._build_task_message(cv_text, jd_text)}]}
-            ],
-            "generationConfig": {
-                "temperature": 0.1,
-                "maxOutputTokens": 32768,
-                "responseMimeType": "application/json",
-                "thinkingConfig": {"thinkingBudget": 0},
-            },
-        }
-        for attempt in range(2):
-            resp = requests.post(
-                GEMINI_URL,
-                json=payload,
-                headers={"Content-Type": "application/json"},
-                params={"key": self._gemini_key},
-                timeout=50,
-            )
-            if resp.status_code in (429, 500, 503) and attempt == 0:
-                print(f"[AgentClient] Gemini transient {resp.status_code}, retrying immediately")
-                continue
-            resp.raise_for_status()
-            break
-
-        body = resp.json()
-        raw = body["candidates"][0]["content"]["parts"][0]["text"]
-        raw = self._clean_json(raw)
-        data = json.loads(raw)
-        return CandidateData.from_dict(data)
-
-    # ── SAI ───────────────────────────────────────────────────────────────
-    def _extract_via_sai(self, cv_text: str, jd_text: Optional[str] = None) -> CandidateData:
-        headers = {
-            "X-API-KEY":    SAI_API_KEY,
-            "Content-Type": "application/json",
-        }
-        # SAI is a server-side template that only takes a `resume` input, so the
-        # JD tailoring instructions are folded into that text.
-        payload = {"inputs": {"resume": self._build_task_message(cv_text, jd_text)}}
-
-        resp = requests.post(SAI_ENDPOINT, json=payload, headers=headers, timeout=20)
-        resp.raise_for_status()
-
-        body = resp.json()
-
-        # SAI may return the JSON directly or nested under an output key
-        raw = None
-        if isinstance(body, dict):
-            # Try common wrapper keys first
-            for key in ("output", "result", "response", "content", "text"):
-                if key in body and isinstance(body[key], str):
-                    raw = body[key]
-                    break
-            if raw is None:
-                # Assume the body itself is the candidate JSON
-                raw_candidate = body
-                return CandidateData.from_dict(raw_candidate)
-
-        if raw is None and isinstance(body, str):
-            raw = body
-
-        if not raw:
-            raise ValueError(f"Unexpected SAI response format: {str(body)[:200]}")
-
-        raw = self._clean_json(raw)
-        data = json.loads(raw)
-        return CandidateData.from_dict(data)
-
-    # ── Groq ──────────────────────────────────────────────────────────────
-    def _extract_via_groq(self, cv_text: str, jd_text: Optional[str] = None) -> CandidateData:
-        headers = {
-            "Authorization": f"Bearer {self._groq_key}",
-            "Content-Type":  "application/json",
-        }
-
-        # Groq free tier: ~12k tokens/minute TOTAL (input + output).
-        # Budget: system ~2k + input ~3k (12k chars) + output 6k ≈ 11k.
-        CHAR_LIMIT = 12_000
-        text = self._compress_cv(cv_text, CHAR_LIMIT)
-
-        # Keep the JD short here so the tight Groq budget isn't blown.
-        jd_short = jd_text[:3_000] if jd_text else None
-
-        payload = {
-            "model": GROQ_MODEL,
-            "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user",   "content": self._build_task_message(text, jd_short)},
-            ],
-            "temperature": 0.1,
-            "max_tokens":  6000,
-        }
-
-        for attempt in range(2):
-            resp = requests.post(GROQ_URL, json=payload, headers=headers, timeout=25)
-            if resp.status_code == 429 and attempt == 0:
-                wait = int(resp.headers.get("retry-after", 20))
-                wait = min(wait, 25)
-                print(f"[AgentClient] Groq rate limited, retrying in {wait}s")
-                import time; time.sleep(wait)
-                continue
-            resp.raise_for_status()
-            break
-
-        raw = resp.json()["choices"][0]["message"]["content"].strip()
-        raw = self._clean_json(raw)
-        data = json.loads(raw)
-        return CandidateData.from_dict(data)
-
-    @staticmethod
-    def _compress_cv(text: str, max_chars: int) -> str:
-        """For CVs over max_chars, keep only the first description line per experience."""
-        import re
-        if len(text) <= max_chars:
-            return text
-
-        # Any Unicode dash variant pdfplumber might produce
-        DASH = r'[\-‒–—―]'
-
-        lines = text.split('\n')
-        compressed = []
-        in_description = False
-        desc_lines_kept = 0
-
-        for line in lines:
-            stripped = line.strip()
-
-            if not stripped:
-                in_description = False
-                compressed.append(line)
-                continue
-
-            # Section header: starts with digit(s) and has a dash in first 10 chars
-            # e.g. "4 –", "5.0–", "5.1 – Chimica"
-            is_section = bool(re.match(r'^\d', stripped)) and bool(
-                re.search(DASH, stripped[:10])
-            )
-
-            # Job description marker
-            is_job_desc = bool(re.match(r'^Job\s+[Dd]escription', stripped))
-
-            if is_section:
-                in_description = False
-                desc_lines_kept = 0
-                compressed.append(line)
-            elif is_job_desc:
-                in_description = True
-                desc_lines_kept = 0
-                compressed.append(line)
-            elif in_description:
-                if desc_lines_kept < 1:
-                    compressed.append(line)
-                    desc_lines_kept += 1
-                # else: skip
-            else:
-                compressed.append(line)
-
-        result = '\n'.join(compressed)
-        print(f"[AgentClient] CV compressed: {len(text)} → {len(result)} chars")
-        return result[:max_chars]
 
     @staticmethod
     def _clean_json(text: str) -> str:
