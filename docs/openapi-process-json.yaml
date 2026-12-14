@@ -1,0 +1,221 @@
+swagger: "2.0"
+info:
+  title: Candidate Factory — Process JSON
+  description: >
+    Accepts a candidate CV (and optional Job Description) in base64 JSON,
+    runs the LDH extraction + PDF-generation pipeline, optionally uploads
+    the results to SharePoint via Power Automate, and returns structured
+    candidate data with file names (and optionally the PDFs themselves).
+  version: "1.0.0"
+host: candidates-factory.vercel.app
+basePath: /
+schemes:
+  - https
+consumes:
+  - application/json
+produces:
+  - application/json
+
+securityDefinitions:
+  ApiKeyAuth:
+    type: apiKey
+    in: header
+    name: Authorization
+    description: "Value must be: Bearer <APP_PASSWORD>"
+
+paths:
+  /api/process-json:
+    post:
+      operationId: processCandidateJson
+      summary: Process a candidate CV and generate branded documents
+      description: >
+        Full pipeline: decode base64 CV → extract text → AI agent →
+        generate 3 branded PDFs → (optional) upload to SharePoint.
+        Power Automate should call this with a 120 s+ timeout; the server
+        is configured for up to 300 s.
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - in: body
+          name: body
+          required: true
+          schema:
+            $ref: "#/definitions/ProcessJsonRequest"
+      responses:
+        200:
+          description: Pipeline completed successfully
+          schema:
+            $ref: "#/definitions/ProcessJsonResponse"
+        400:
+          description: Bad input (invalid base64, empty file)
+          schema:
+            $ref: "#/definitions/ErrorResponse"
+        401:
+          description: Unauthorized — wrong or missing APP_PASSWORD
+        422:
+          description: Text extraction failed (unreadable PDF)
+          schema:
+            $ref: "#/definitions/ErrorResponse"
+        500:
+          description: PDF generation or server error
+          schema:
+            $ref: "#/definitions/ErrorResponse"
+        502:
+          description: AI agent error
+          schema:
+            $ref: "#/definitions/ErrorResponse"
+
+definitions:
+  ExtraFile:
+    type: object
+    required:
+      - filename
+      - b64
+    properties:
+      filename:
+        type: string
+        example: "technical_test.pdf"
+      b64:
+        type: string
+        format: byte
+        description: Base64-encoded PDF bytes
+
+  ProcessJsonRequest:
+    type: object
+    required:
+      - resume_b64
+    properties:
+      resume_b64:
+        type: string
+        format: byte
+        description: Base64-encoded PDF of the candidate's CV (required)
+      resume_filename:
+        type: string
+        default: resume.pdf
+        description: Original filename — used for logging only
+      extra_files:
+        type: array
+        items:
+          $ref: "#/definitions/ExtraFile"
+        description: Optional supplementary documents (technical tests, assessments)
+      jd_b64:
+        type: string
+        format: byte
+        description: >
+          Base64-encoded Job Description — PDF or DOCX. When provided, the
+          AI tailors the output to highlight relevant experience and returns
+          a match_score. If extraction fails the pipeline continues without it.
+      jd_filename:
+        type: string
+        description: >
+          Filename of the JD (e.g. "Job Description.docx"). Used to detect
+          DOCX format. Defaults to "jd.pdf".
+        example: "Job Description - Data Engineer.docx"
+      vacancy_folder:
+        type: string
+        description: >
+          Relative SharePoint path inside "Vacancy Files/", e.g.
+          "Cliente/Vacante 2026-07-23". When provided, the generated PDFs are
+          uploaded to SharePoint via Power Automate.
+        example: "Abiomed/CSV Validation Engineer 2026-09-16"
+      candidate_name_hint:
+        type: string
+        description: Optional candidate name — informational only, not used in processing
+      include_files:
+        type: boolean
+        default: false
+        description: >
+          If true, the response includes the three generated PDFs as base64
+          strings under "files". Increases response size significantly.
+
+  SharepointStatus:
+    type: object
+    properties:
+      status:
+        type: string
+        enum: [uploaded, skipped, error]
+        description: >
+          uploaded = files saved to SharePoint;
+          skipped = no vacancy_folder provided or webhook not configured;
+          error = upload attempted but failed
+      folder:
+        type: string
+        description: Full SharePoint path where files were saved (when uploaded)
+      detail:
+        type: string
+        description: Error detail (when status = error)
+      reason:
+        type: string
+        description: Skip reason (when status = skipped)
+
+  FileNames:
+    type: object
+    description: Names of the three generated PDF files
+    properties:
+      infographic:
+        type: string
+        example: "infographic_Juan_M.pdf"
+      submission_form:
+        type: string
+        example: "submission_form_Juan_M.pdf"
+      resume_branded:
+        type: string
+        example: "Stefanini_resume_Juan_M.pdf"
+
+  FilesPayload:
+    type: object
+    description: Generated PDFs as base64 strings (only present when include_files=true)
+    properties:
+      infographic:
+        type: string
+        format: byte
+      submission_form:
+        type: string
+        format: byte
+      resume_branded:
+        type: string
+        format: byte
+
+  ProcessJsonResponse:
+    type: object
+    properties:
+      ok:
+        type: boolean
+        example: true
+      candidate_name:
+        type: string
+        description: Anonymized display name, e.g. "Juan M."
+        example: "Juan M."
+      candidate_title:
+        type: string
+        description: Professional title extracted from the CV
+        example: "Senior Data Engineer"
+      match_score:
+        type: integer
+        minimum: 0
+        maximum: 100
+        description: JD match percentage (0–100). Null when no JD was provided.
+        example: 78
+      match_summary:
+        type: string
+        description: 2–3 sentence explanation of the match score. Null when no JD.
+      sharepoint:
+        $ref: "#/definitions/SharepointStatus"
+      file_names:
+        $ref: "#/definitions/FileNames"
+      files:
+        $ref: "#/definitions/FilesPayload"
+
+  ErrorResponse:
+    type: object
+    properties:
+      ok:
+        type: boolean
+        example: false
+      stage:
+        type: string
+        enum: [input, extract, agent, pdf, upload, unknown]
+        description: Pipeline stage where the error occurred
+      detail:
+        type: string
+        description: Human-readable error description
