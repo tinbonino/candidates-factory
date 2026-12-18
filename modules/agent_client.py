@@ -332,10 +332,10 @@ class AgentClient:
         client = _anthropic.Anthropic(api_key=self._anthropic_key, timeout=50.0)
         with client.messages.stream(
             model=CLAUDE_MODEL,
-            max_tokens=8000,
+            max_tokens=32000,
             system=SYSTEM_PROMPT,
             messages=[{"role": "user", "content": self._build_task_message(cv_text, jd_text)}],
-            output_config={"effort": "medium"},
+            output_config={"effort": "low"},
         ) as stream:
             response = stream.get_final_message()
 
